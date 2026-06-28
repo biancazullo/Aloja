@@ -24,6 +24,7 @@ void main() {
         phone: '+58 412 1234567',
         gender: 'Masculino',
         birthday: '01/01/1995',
+        role: UserRole.traveler,
       );
 
       expect(user.id, 'user-1');
