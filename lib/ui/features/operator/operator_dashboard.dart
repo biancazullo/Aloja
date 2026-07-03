@@ -1,46 +1,13 @@
 // lib/ui/features/operator/operator_dashboard.dart
-// Panel del Operador Turístico: publicar/editar/eliminar ofertas,
-// gestionar solicitudes de reserva, historial, responder reseñas.
+// Panel del Operador: mis publicaciones + historial de reservas (auto-aprobadas).
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../data/services/reservation_service.dart';
 import '../../../domain/models/app_user.dart';
 import '../../../domain/models/listing.dart';
-
-// Modelo de solicitud de reserva recibida por el operador
-class ReservationRequest {
-  const ReservationRequest({
-    required this.id,
-    required this.listing,
-    required this.travelerName,
-    required this.nights,
-    required this.total,
-    required this.requestedAt,
-    this.status = RequestStatus.pending,
-  });
-
-  final String id;
-  final AlojaListing listing;
-  final String travelerName;
-  final int nights;
-  final int total;
-  final DateTime requestedAt;
-  final RequestStatus status;
-
-  ReservationRequest copyWith({RequestStatus? status}) {
-    return ReservationRequest(
-      id: id,
-      listing: listing,
-      travelerName: travelerName,
-      nights: nights,
-      total: total,
-      requestedAt: requestedAt,
-      status: status ?? this.status,
-    );
-  }
-}
-
-enum RequestStatus { pending, accepted, rejected }
 
 class OperatorDashboard extends StatefulWidget {
   const OperatorDashboard({
@@ -54,9 +21,9 @@ class OperatorDashboard extends StatefulWidget {
 
   final AppUser user;
   final List<AlojaListing> allListings;
-  final void Function(AlojaListing listing) onSaveListing;
-  final void Function(AlojaListing listing) onDeleteListing;
-  final void Function(AlojaListing listing) onToggleStatus;
+  final void Function(AlojaListing) onSaveListing;
+  final void Function(AlojaListing) onDeleteListing;
+  final void Function(AlojaListing) onToggleStatus;
 
   @override
   State<OperatorDashboard> createState() => _OperatorDashboardState();
@@ -65,30 +32,9 @@ class OperatorDashboard extends StatefulWidget {
 class _OperatorDashboardState extends State<OperatorDashboard>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-
-  // Solicitudes simuladas de reserva
-  final List<ReservationRequest> _requests = [
-    ReservationRequest(
-      id: 'req-1',
-      listing: AlojaListing(
-        id: 'placeholder',
-        ownerId: '',
-        title: 'Ejemplo de reserva',
-        city: 'Caracas',
-        region: 'DC',
-        nightlyPrice: 45,
-        maxGuests: 2,
-        imageUrl: '',
-        tag: 'Demo',
-        rating: 4.5,
-        reviews: const [],
-      ),
-      travelerName: 'María González',
-      nights: 3,
-      total: 135,
-      requestedAt: DateTime.now().subtract(const Duration(hours: 2)),
-    ),
-  ];
+  final _reservationService = ReservationService();
+  List<Reservation> _reservations = [];
+  StreamSubscription<List<Reservation>>? _resSub;
 
   List<AlojaListing> get _myListings =>
       widget.allListings.where((l) => l.ownerId == widget.user.id).toList();
@@ -96,37 +42,19 @@ class _OperatorDashboardState extends State<OperatorDashboard>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
+    _resSub = _reservationService
+        .watchByOperator(widget.user.id)
+        .listen((list) {
+          if (mounted) setState(() => _reservations = list);
+        });
   }
 
   @override
   void dispose() {
     _tabController.dispose();
+    _resSub?.cancel();
     super.dispose();
-  }
-
-  void _acceptRequest(ReservationRequest req) {
-    setState(() {
-      final idx = _requests.indexWhere((r) => r.id == req.id);
-      if (idx != -1) {
-        _requests[idx] = req.copyWith(status: RequestStatus.accepted);
-      }
-    });
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Reserva aceptada')));
-  }
-
-  void _rejectRequest(ReservationRequest req) {
-    setState(() {
-      final idx = _requests.indexWhere((r) => r.id == req.id);
-      if (idx != -1) {
-        _requests[idx] = req.copyWith(status: RequestStatus.rejected);
-      }
-    });
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Reserva rechazada')));
   }
 
   @override
@@ -138,7 +66,6 @@ class _OperatorDashboardState extends State<OperatorDashboard>
           controller: _tabController,
           tabs: const [
             Tab(icon: Icon(Icons.home_work_outlined), text: 'Mis Ofertas'),
-            Tab(icon: Icon(Icons.inbox_outlined), text: 'Solicitudes'),
             Tab(icon: Icon(Icons.history), text: 'Historial'),
           ],
         ),
@@ -148,248 +75,24 @@ class _OperatorDashboardState extends State<OperatorDashboard>
         children: [
           _MyListingsTab(
             listings: _myListings,
-            onAdd: () => _openListingForm(context),
-            onEdit: (l) => _openListingForm(context, listing: l),
             onDelete: widget.onDeleteListing,
             onToggleStatus: widget.onToggleStatus,
           ),
-          _RequestsTab(
-            requests: _requests,
-            onAccept: _acceptRequest,
-            onReject: _rejectRequest,
-          ),
-          _HistoryTab(
-            requests: _requests
-                .where((r) => r.status != RequestStatus.pending)
-                .toList(),
-          ),
+          _HistoryTab(reservations: _reservations),
         ],
       ),
     );
   }
-
-  Future<void> _openListingForm(
-    BuildContext context, {
-    AlojaListing? listing,
-  }) async {
-    final titleC = TextEditingController(text: listing?.title ?? '');
-    final cityC = TextEditingController(text: listing?.city ?? '');
-    final regionC = TextEditingController(text: listing?.region ?? '');
-    final priceC = TextEditingController(
-      text: listing?.nightlyPrice.toString() ?? '',
-    );
-    final guestsC = TextEditingController(
-      text: listing?.maxGuests.toString() ?? '',
-    );
-    final imageC = TextEditingController(text: listing?.imageUrl ?? '');
-    final maxResC = TextEditingController(
-      text: listing?.maxReservations.toString() ?? '0',
-    );
-    String typeValue = listing?.accommodationType ?? 'Hotel';
-    String catValue = listing?.category ?? 'Estándar';
-    final formKey = GlobalKey<FormState>();
-
-    final saved = await showDialog<AlojaListing>(
-      context: context,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setS) {
-            return AlertDialog(
-              title: Text(listing == null ? 'Nueva oferta' : 'Editar oferta'),
-              content: SizedBox(
-                width: 520,
-                child: Form(
-                  key: formKey,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _opField(titleC, 'Título'),
-                        _opField(cityC, 'Ciudad'),
-                        _opField(regionC, 'Región'),
-                        _opField(
-                          priceC,
-                          'Precio por noche',
-                          type: TextInputType.number,
-                        ),
-                        _opField(
-                          guestsC,
-                          'Huéspedes máximos',
-                          type: TextInputType.number,
-                        ),
-                        _opField(
-                          maxResC,
-                          'Cantidad máx. de reservas (0 = sin límite)',
-                          type: TextInputType.number,
-                        ),
-                        _opField(imageC, 'URL de imagen', required: false),
-                        // Tipo de alojamiento
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: DropdownButtonFormField<String>(
-                            initialValue: typeValue,
-                            decoration: const InputDecoration(
-                              labelText: 'Tipo de alojamiento',
-                              border: OutlineInputBorder(),
-                            ),
-                            items:
-                                [
-                                      'Hotel',
-                                      'Posada',
-                                      'Cabaña',
-                                      'Apartamento',
-                                      'Resort',
-                                    ]
-                                    .map(
-                                      (t) => DropdownMenuItem(
-                                        value: t,
-                                        child: Text(t),
-                                      ),
-                                    )
-                                    .toList(),
-                            onChanged: (v) =>
-                                setS(() => typeValue = v ?? typeValue),
-                          ),
-                        ),
-                        // Categoría
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: DropdownButtonFormField<String>(
-                            initialValue: catValue,
-                            decoration: const InputDecoration(
-                              labelText: 'Categoría',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: ['Estándar', 'Premium', 'Económico', 'Lujo']
-                                .map(
-                                  (c) => DropdownMenuItem(
-                                    value: c,
-                                    child: Text(c),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (v) =>
-                                setS(() => catValue = v ?? catValue),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancelar'),
-                ),
-                FilledButton(
-                  onPressed: () {
-                    if (!formKey.currentState!.validate()) return;
-                    final saved = AlojaListing(
-                      id:
-                          listing?.id ??
-                          'listing-${DateTime.now().microsecondsSinceEpoch}',
-                      ownerId: widget.user.id,
-                      title: titleC.text.trim(),
-                      city: cityC.text.trim(),
-                      region: regionC.text.trim(),
-                      nightlyPrice: int.parse(priceC.text.trim()),
-                      maxGuests: int.parse(guestsC.text.trim()),
-                      imageUrl: imageC.text.trim().isEmpty
-                          ? 'https://via.placeholder.com/400x250'
-                          : imageC.text.trim(),
-                      tag: listing?.tag ?? 'Operador',
-                      rating: listing?.rating ?? 0,
-                      reviews: listing?.reviews ?? const [],
-                      status: listing?.status ?? ListingStatus.pendingApproval,
-                      maxReservations: int.tryParse(maxResC.text.trim()) ?? 0,
-                      currentReservations: listing?.currentReservations ?? 0,
-                      accommodationType: typeValue,
-                      category: catValue,
-                    );
-                    Navigator.pop(context, saved);
-                  },
-                  child: const Text('Guardar'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    for (final c in [
-      titleC,
-      cityC,
-      regionC,
-      priceC,
-      guestsC,
-      imageC,
-      maxResC,
-    ]) {
-      c.dispose();
-    }
-
-    if (saved == null) return;
-    widget.onSaveListing(saved);
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            listing == null
-                ? 'Oferta enviada para aprobación'
-                : 'Oferta actualizada',
-          ),
-        ),
-      );
-    }
-  }
 }
 
-Widget _opField(
-  TextEditingController c,
-  String label, {
-  TextInputType type = TextInputType.text,
-  bool required = true,
-}) {
-  return Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: TextFormField(
-      controller: c,
-      keyboardType: type,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-      ),
-      validator: required
-          ? (v) {
-              if (v == null || v.trim().isEmpty) {
-                return 'Campo requerido';
-              }
-              if (type == TextInputType.number &&
-                  int.tryParse(v.trim()) == null) {
-                return 'Número válido';
-              }
-              return null;
-            }
-          : null,
-    ),
-  );
-}
-
-// ── Sub-tabs ────────────────────────────────────────────────────────────
 class _MyListingsTab extends StatelessWidget {
   const _MyListingsTab({
     required this.listings,
-    required this.onAdd,
-    required this.onEdit,
     required this.onDelete,
     required this.onToggleStatus,
   });
 
   final List<AlojaListing> listings;
-  final VoidCallback onAdd;
-  final ValueChanged<AlojaListing> onEdit;
   final ValueChanged<AlojaListing> onDelete;
   final ValueChanged<AlojaListing> onToggleStatus;
 
@@ -397,20 +100,19 @@ class _MyListingsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
           child: Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'Mis publicaciones',
                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                 ),
               ),
-              FilledButton.icon(
-                onPressed: onAdd,
-                icon: const Icon(Icons.add),
-                label: const Text('Nueva oferta'),
+              Text(
+                'Crea nuevas desde el ícono "Nueva publicacion" en el inicio',
+                style: TextStyle(color: Colors.black45, fontSize: 12),
               ),
             ],
           ),
@@ -419,7 +121,7 @@ class _MyListingsTab extends StatelessWidget {
           child: listings.isEmpty
               ? const Center(child: Text('Aún no tienes ofertas publicadas'))
               : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   itemCount: listings.length,
                   itemBuilder: (context, i) {
                     final l = listings[i];
@@ -429,24 +131,71 @@ class _MyListingsTab extends StatelessWidget {
                       ListingStatus.pendingApproval => 'Pendiente aprobación',
                       ListingStatus.rejected => 'Rechazada',
                     };
+                    final statusColor = switch (l.status) {
+                      ListingStatus.active => Colors.green,
+                      ListingStatus.paused => Colors.orange,
+                      ListingStatus.pendingApproval => Colors.amber.shade700,
+                      ListingStatus.rejected => Colors.red,
+                    };
                     return Card(
                       margin: const EdgeInsets.only(bottom: 10),
                       child: ListTile(
+                        leading: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: l.imageUrl.startsWith('data:image')
+                              ? Image.memory(
+                                  Uri.parse(l.imageUrl).data!.contentAsBytes(),
+                                  width: 56,
+                                  height: 56,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) =>
+                                      const Icon(Icons.image_not_supported),
+                                )
+                              : Image.network(
+                                  l.imageUrl,
+                                  width: 56,
+                                  height: 56,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) =>
+                                      const Icon(Icons.image_not_supported),
+                                ),
+                        ),
                         title: Text(
                           l.title,
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        subtitle: Text(
-                          '$statusLabel · ${l.priceLabel} · '
-                          '${l.maxReservations == 0 ? "Sin límite" : "${l.currentReservations}/${l.maxReservations} reservas"}',
-                        ),
-                        trailing: Wrap(
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            IconButton(
-                              onPressed: () => onEdit(l),
-                              icon: const Icon(Icons.edit_outlined),
-                              tooltip: 'Editar',
+                            Text(
+                              '${l.city} · ${l.priceLabel} · '
+                              '${l.maxReservations == 0 ? "Sin límite de reservas" : "${l.currentReservations}/${l.maxReservations} reservas"}',
                             ),
+                            Container(
+                              margin: const EdgeInsets.only(top: 4),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                statusLabel,
+                                style: TextStyle(
+                                  color: statusColor,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        isThreeLine: true,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
                             IconButton(
                               onPressed: () => onToggleStatus(l),
                               icon: Icon(
@@ -458,7 +207,10 @@ class _MyListingsTab extends StatelessWidget {
                             ),
                             IconButton(
                               onPressed: () => onDelete(l),
-                              icon: const Icon(Icons.delete_outline),
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: Colors.red,
+                              ),
                               tooltip: 'Eliminar',
                             ),
                           ],
@@ -473,108 +225,68 @@ class _MyListingsTab extends StatelessWidget {
   }
 }
 
-class _RequestsTab extends StatelessWidget {
-  const _RequestsTab({
-    required this.requests,
-    required this.onAccept,
-    required this.onReject,
-  });
-
-  final List<ReservationRequest> requests;
-  final ValueChanged<ReservationRequest> onAccept;
-  final ValueChanged<ReservationRequest> onReject;
-
-  @override
-  Widget build(BuildContext context) {
-    final pending = requests
-        .where((r) => r.status == RequestStatus.pending)
-        .toList();
-    if (pending.isEmpty) {
-      return const Center(child: Text('No hay solicitudes pendientes'));
-    }
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: pending.length,
-      itemBuilder: (context, i) {
-        final req = pending[i];
-        return Card(
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  req.listing.title,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                Text('Viajero: ${req.travelerName}'),
-                Text('${req.nights} noches · Total: \$${req.total}'),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () => onAccept(req),
-                      icon: const Icon(Icons.check, size: 16),
-                      label: const Text('Aceptar'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.green,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: () => onReject(req),
-                      icon: const Icon(Icons.close, size: 16),
-                      label: const Text('Rechazar'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.red,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
 class _HistoryTab extends StatelessWidget {
-  const _HistoryTab({required this.requests});
-  final List<ReservationRequest> requests;
+  const _HistoryTab({required this.reservations});
+  final List<Reservation> reservations;
 
   @override
   Widget build(BuildContext context) {
-    if (requests.isEmpty) {
-      return const Center(child: Text('Sin historial aún'));
+    if (reservations.isEmpty) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.history, size: 64, color: Colors.black26),
+            SizedBox(height: 16),
+            Text(
+              'Aún no hay reservas',
+              style: TextStyle(color: Colors.black54),
+            ),
+          ],
+        ),
+      );
     }
     return ListView.builder(
       padding: const EdgeInsets.all(16),
-      itemCount: requests.length,
+      itemCount: reservations.length,
       itemBuilder: (context, i) {
-        final req = requests[i];
-        final isAccepted = req.status == RequestStatus.accepted;
+        final res = reservations[i];
+        final color = switch (res.status) {
+          ReservationStatus.accepted => Colors.green,
+          ReservationStatus.cancelled => Colors.orange,
+          _ => Colors.blue,
+        };
+        final label = switch (res.status) {
+          ReservationStatus.accepted => 'Confirmada',
+          ReservationStatus.cancelled => 'Cancelada',
+          _ => 'Completada',
+        };
         return Card(
           margin: const EdgeInsets.only(bottom: 10),
           child: ListTile(
-            leading: Icon(
-              isAccepted ? Icons.check_circle : Icons.cancel,
-              color: isAccepted ? Colors.green : Colors.red,
-            ),
-            title: Text(req.listing.title),
-            subtitle: Text(
-              '${req.travelerName} · ${req.nights} noches · \$${req.total}',
-            ),
-            trailing: Text(
-              isAccepted ? 'Aceptada' : 'Rechazada',
-              style: TextStyle(
-                color: isAccepted ? Colors.green : Colors.red,
-                fontWeight: FontWeight.bold,
+            leading: CircleAvatar(
+              backgroundColor: color.withValues(alpha: 0.15),
+              child: Icon(
+                res.status == ReservationStatus.accepted
+                    ? Icons.check_circle_outline
+                    : Icons.cancel_outlined,
+                color: color,
               ),
+            ),
+            title: Text(
+              res.listingTitle,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: Text(
+              '${res.travelerName} · ${res.nights} noches · \$${res.total}',
+            ),
+            trailing: Chip(
+              label: Text(
+                label,
+                style: TextStyle(color: color, fontSize: 12),
+              ),
+              backgroundColor: color.withValues(alpha: 0.1),
+              side: BorderSide(color: color.withValues(alpha: 0.3)),
             ),
           ),
         );

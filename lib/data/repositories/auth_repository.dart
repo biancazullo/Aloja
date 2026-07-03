@@ -6,7 +6,19 @@ import '../../domain/models/app_user.dart';
 import '../services/auth_service.dart';
 import '../services/user_profile_service.dart';
 
-const adminEmail = 'bzullo@correo.unimet.edu.ve';
+// Lista de correos autorizados para tener rol de Administrador.
+// A diferencia de viajeros/operadores (que deben usar @correo.unimet.edu.ve),
+// los administradores pueden usar cualquier dominio, incluyendo Gmail.
+// Para agregar mas administradores, simplemente añade el correo a esta lista.
+const List<String> adminEmails = [
+  'bzullo@correo.unimet.edu.ve',
+  'admin.aloja@gmail.com',
+];
+
+bool isAdminEmail(String email) {
+  final normalized = email.trim().toLowerCase();
+  return adminEmails.contains(normalized);
+}
 
 abstract class AuthRepository {
   Stream<String?> authStateChanges();
@@ -17,6 +29,7 @@ abstract class AuthRepository {
     required String phone,
     required String gender,
     required String birthday,
+    String cedula = '',
     UserRole role = UserRole.traveler,
   });
   Future<AppUser> login({required String email, required String password});
@@ -54,6 +67,7 @@ class FirebaseAuthRepository implements AuthRepository {
     required String phone,
     required String gender,
     required String birthday,
+    String cedula = '',
     UserRole role = UserRole.traveler,
   }) async {
     try {
@@ -65,10 +79,11 @@ class FirebaseAuthRepository implements AuthRepository {
         id: credentials.uid,
         name: name.trim(),
         email: credentials.email,
+        cedula: cedula.trim(),
         phone: phone.trim(),
         gender: gender,
         birthday: birthday,
-        role: email.trim().toLowerCase() == adminEmail
+        role: isAdminEmail(credentials.email)
             ? UserRole.admin
             : UserRole.traveler,
       );
@@ -100,15 +115,14 @@ class FirebaseAuthRepository implements AuthRepository {
         id: credentials.uid,
         name: credentials.email.split('@').first,
         email: credentials.email,
-        role: credentials.email.trim().toLowerCase() == adminEmail
+        role: isAdminEmail(credentials.email)
             ? UserRole.admin
             : UserRole.traveler,
       );
       try {
         final profile = await _userProfileService.getUser(credentials.uid);
         if (profile != null) {
-          final shouldBeAdmin =
-              profile.email.trim().toLowerCase() == adminEmail;
+          final shouldBeAdmin = isAdminEmail(profile.email);
           if (shouldBeAdmin && profile.role != UserRole.admin) {
             final adminProfile = profile.copyWith(role: UserRole.admin);
             await _userProfileService.updateUser(adminProfile);
@@ -159,3 +173,4 @@ class FirebaseAuthRepository implements AuthRepository {
     }
   }
 }
+

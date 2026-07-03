@@ -3,6 +3,7 @@
 // Mantiene el estilo Figma (kFigma*) original del proyecto.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'data/repositories/auth_repository.dart';
 import 'domain/models/app_user.dart';
@@ -18,6 +19,18 @@ const Color kFigmaTextDark = Color(0xFF111111);
 const Color kEmerald = Color(0xFF1B4332);
 const Color kEmeraldMid = Color(0xFF2D6A4F);
 
+// Codigos de area de telefonos moviles venezolanos
+const List<String> kVenezuelanAreaCodes = [
+  '0414',
+  '0424',
+  '0412',
+  '0416',
+  '0426',
+];
+
+// Sufijo de correo obligatorio para viajeros y operadores turisticos.
+const String kUnimetEmailSuffix = '@correo.unimet.edu.ve';
+
 // ── PÁGINA DE REGISTRO ─────────────────────────────────────────────────────
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key, this.authRepository});
@@ -30,7 +43,9 @@ class RegisterPage extends StatefulWidget {
 class _RegisterPageState extends State<RegisterPage> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
+  final _cedulaController = TextEditingController();
   final _phoneController = TextEditingController();
+  String _areaCode = kVenezuelanAreaCodes.first;
   final _emailController = TextEditingController();
   final _birthdayController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -56,6 +71,7 @@ class _RegisterPageState extends State<RegisterPage> {
   @override
   void dispose() {
     _nameController.dispose();
+    _cedulaController.dispose();
     _phoneController.dispose();
     _emailController.dispose();
     _birthdayController.dispose();
@@ -74,15 +90,13 @@ class _RegisterPageState extends State<RegisterPage> {
 
   Future<void> _doRegister() async {
   final navigator = Navigator.of(context);
-  
+
   // 1. Determinamos el rol automáticamente por el correo
-  UserRole rolAsignado = UserRole.traveler; 
+  UserRole rolAsignado = UserRole.traveler;
   final emailCheck = _emailController.text.trim();
 
-  if (emailCheck == 'bzullo@correo.unimet.edu.ve') {
+  if (isAdminEmail(emailCheck)) {
     rolAsignado = UserRole.admin;
-  } else if (emailCheck.contains('@operador.com')) { 
-    rolAsignado = UserRole.operator;
   }
 
   // 2. Registramos mandando los parámetros requeridos por el ViewModel
@@ -90,7 +104,8 @@ class _RegisterPageState extends State<RegisterPage> {
     name: _nameController.text.trim(),
     email: _emailController.text.trim(),
     password: _passwordController.text,
-    phone: _phoneController.text.trim(),
+    phone: '$_areaCode${_phoneController.text.trim()}',
+    cedula: _cedulaController.text.trim(),
     gender: _selectedGender ?? '', // Soluciona el error de gender
     birthday: _birthdayController.text.trim(), // Soluciona el error de birthday
     role: rolAsignado, // Le pasa el rol calculado automáticamente
@@ -98,8 +113,7 @@ class _RegisterPageState extends State<RegisterPage> {
 
   // redirije mediante _openRoleDashboard(),
   if (user != null) {
-    navigator.pop();
-
+    navigator.pop(user.toProfileMap());
   }
 }
 
@@ -120,7 +134,11 @@ class _RegisterPageState extends State<RegisterPage> {
                 key: const ValueKey('step2'),
                 formKey: _formKey,
                 nameController: _nameController,
+                cedulaController: _cedulaController,
                 phoneController: _phoneController,
+                areaCode: _areaCode,
+                onAreaCodeChanged: (v) =>
+                    setState(() => _areaCode = v ?? _areaCode),
                 emailController: _emailController,
                 birthdayController: _birthdayController,
                 passwordController: _passwordController,
@@ -195,7 +213,10 @@ class _RegistrationForm extends StatelessWidget {
     super.key,
     required this.formKey,
     required this.nameController,
+    required this.cedulaController,
     required this.phoneController,
+    required this.areaCode,
+    required this.onAreaCodeChanged,
     required this.emailController,
     required this.birthdayController,
     required this.passwordController,
@@ -215,7 +236,10 @@ class _RegistrationForm extends StatelessWidget {
 
   final GlobalKey<FormState> formKey;
   final TextEditingController nameController;
+  final TextEditingController cedulaController;
   final TextEditingController phoneController;
+  final String areaCode;
+  final ValueChanged<String?> onAreaCodeChanged;
   final TextEditingController emailController;
   final TextEditingController birthdayController;
   final TextEditingController passwordController;
@@ -280,20 +304,25 @@ class _RegistrationForm extends StatelessWidget {
                     : null,
               ),
               _figmaField(
-                label: 'Teléfono',
-                hint: '+58 412 1234567',
-                controller: phoneController,
-                keyboardType: TextInputType.phone,
+                label: 'Cédula de identidad',
+                hint: '12345678',
+                controller: cedulaController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(8),
+                ],
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) {
-                    return 'Ingresa tu teléfono';
+                    return 'Ingresa tu cédula';
                   }
-                  if (!RegExp(r'^[0-9+\s-]{7,20}$').hasMatch(v.trim())) {
-                    return 'Teléfono no válido';
+                  if (!RegExp(r'^\d{7,8}$').hasMatch(v.trim())) {
+                    return 'Cédula no válida (7 u 8 dígitos)';
                   }
                   return null;
                 },
               ),
+              _phoneField(),
               _genderDropdown(context),
               _birthdayField(context),
               _figmaField(
@@ -307,7 +336,11 @@ class _RegistrationForm extends StatelessWidget {
                   if (!RegExp(r"^[^@\s]+@[^@\s]+\.[^@\s]+$").hasMatch(email)) {
                     return 'Correo no válido';
                   }
-                  if (!email.endsWith('@correo.unimet.edu.ve')) {
+                  // Los administradores autorizados pueden usar cualquier
+                  // dominio (incluyendo Gmail). Viajeros y operadores deben
+                  // usar el correo institucional de Unimet.
+                  if (!isAdminEmail(email) &&
+                      !email.endsWith(kUnimetEmailSuffix)) {
                     return 'Solo se permiten correos @correo.unimet.edu.ve';
                   }
                   return null;
@@ -452,6 +485,71 @@ class _RegistrationForm extends StatelessWidget {
     );
   }
 
+  Widget _phoneField() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Teléfono',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: kFigmaTextDark,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 110,
+                child: DropdownButtonFormField<String>(
+                  initialValue: areaCode,
+                  style: const TextStyle(fontSize: 14, color: kFigmaTextDark),
+                  decoration: _inputDecoration(),
+                  items: kVenezuelanAreaCodes
+                      .map(
+                        (code) =>
+                            DropdownMenuItem(value: code, child: Text(code)),
+                      )
+                      .toList(),
+                  onChanged: onAreaCodeChanged,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextFormField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.number,
+                  maxLength: 7,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(7),
+                  ],
+                  style: const TextStyle(fontSize: 14, color: Colors.black87),
+                  decoration: _inputDecoration(hint: '1234567').copyWith(
+                    counterText: '',
+                  ),
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) {
+                      return 'Ingresa tu número';
+                    }
+                    if (!RegExp(r'^\d{7}$').hasMatch(v.trim())) {
+                      return 'Deben ser 7 dígitos';
+                    }
+                    return null;
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _genderDropdown(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -543,6 +641,7 @@ Widget _figmaField({
   Widget? suffix,
   TextInputType keyboardType = TextInputType.text,
   String? Function(String?)? validator,
+  List<TextInputFormatter>? inputFormatters,
 }) {
   return Padding(
     padding: const EdgeInsets.only(bottom: 14),
@@ -563,6 +662,7 @@ Widget _figmaField({
           obscureText: obscureText,
           keyboardType: keyboardType,
           validator: validator,
+          inputFormatters: inputFormatters,
           style: const TextStyle(fontSize: 14, color: Colors.black87),
           decoration: _inputDecoration(hint: hint, suffix: suffix),
         ),
@@ -634,6 +734,65 @@ class _LoginPageState extends State<LoginPage> {
     _viewModel.removeListener(_rebuild);
     _viewModel.dispose();
     super.dispose();
+  }
+
+  Future<bool> _verifyPinDialog(BuildContext context, String expectedPin) async {
+    final controller = TextEditingController();
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(Icons.lock_outline, color: kEmerald),
+            SizedBox(width: 10),
+            Text('PIN de operador'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Ingresa el PIN que te asignó el administrador para continuar.',
+              style: TextStyle(color: Colors.black54),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: controller,
+              keyboardType: TextInputType.number,
+              obscureText: true,
+              maxLength: 5,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'PIN',
+                border: OutlineInputBorder(),
+                counterText: '',
+                prefixIcon: Icon(Icons.pin_outlined, color: kEmerald),
+              ),
+              onFieldSubmitted: (_) {
+                Navigator.pop(ctx, controller.text.trim() == expectedPin);
+              },
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kEmerald),
+            onPressed: () {
+              Navigator.pop(ctx, controller.text.trim() == expectedPin);
+            },
+            child: const Text('Verificar'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result ?? false;
   }
 
   @override
@@ -719,7 +878,8 @@ class _LoginPageState extends State<LoginPage> {
                           ).hasMatch(email)) {
                             return 'Correo no válido';
                           }
-                          if (!email.endsWith('@correo.unimet.edu.ve')) {
+                          if (!isAdminEmail(email) &&
+                              !email.endsWith(kUnimetEmailSuffix)) {
                             return 'Solo se permiten correos @correo.unimet.edu.ve';
                           }
                           return null;
@@ -794,10 +954,13 @@ class _LoginPageState extends State<LoginPage> {
                                         false)) {
                                       return;
                                     }
-                                    final messenger = ScaffoldMessenger.of(
-                                      context,
-                                    );
+                                    // Capturar referencias al context ANTES
+                                    // de cualquier await para evitar el aviso
+                                    // use_build_context_synchronously.
+                                    final messenger = ScaffoldMessenger.of(context);
                                     final navigator = Navigator.of(context);
+                                    final dialogCtx = context;
+
                                     final user = await _viewModel.login(
                                       email: _emailController.text.trim(),
                                       password: _passwordController.text,
@@ -815,15 +978,33 @@ class _LoginPageState extends State<LoginPage> {
                                       );
                                       return;
                                     }
+
+                                    // Verificar PIN si el usuario es operador
+                                    if (user.role == UserRole.operator &&
+                                        user.operatorPin.isNotEmpty) {
+                                      final pinOk = await _verifyPinDialog(
+                                        // ignore: use_build_context_synchronously
+                                        dialogCtx,
+                                        user.operatorPin,
+                                      );
+                                      if (!mounted) return;
+                                      if (!pinOk) {
+                                        messenger.showSnackBar(
+                                          const SnackBar(
+                                            content: Text('PIN incorrecto. Intenta de nuevo.'),
+                                            backgroundColor: Colors.redAccent,
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                    }
+
                                     final mapData = user.toProfileMap();
                                     final Map<String, String> finalStringData = {};
-
-                                    // Convertimos todo estrictamente a texto (String) para que coincida con main.dart
                                     mapData.forEach((key, value) {
                                       finalStringData[key.toString()] = value.toString();
-                                  });
-
-                                  navigator.pop(finalStringData);
+                                    });
+                                    navigator.pop(finalStringData);
                                   },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: kFigmaBtnPrimary,

@@ -45,6 +45,7 @@ class FakeAuthRepository implements AuthRepository {
     required String phone,
     required String gender,
     required String birthday,
+    String cedula = '',
     UserRole role = UserRole.traveler,
   }) async {
     final error = nextError;
@@ -56,6 +57,7 @@ class FakeAuthRepository implements AuthRepository {
       id: 'user-1',
       name: name,
       email: email,
+      cedula: cedula,
       phone: phone,
       gender: gender,
       birthday: birthday,

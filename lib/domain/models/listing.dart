@@ -90,7 +90,13 @@ class AlojaListing {
   int get availableSlots =>
       maxReservations == 0 ? 999 : maxReservations - currentReservations;
 
-  bool matchesSearch({String destination = '', int? maxPrice, int? guests}) {
+  bool matchesSearch({
+    String destination = '',
+    int? maxPrice,
+    int? guests,
+    String nameQuery = '',
+    bool onlyAvailable = false,
+  }) {
     final normalizedDestination = destination.trim().toLowerCase();
     final matchesDestination =
         normalizedDestination.isEmpty ||
@@ -99,10 +105,16 @@ class AlojaListing {
         title.toLowerCase().contains(normalizedDestination);
     final matchesPrice = maxPrice == null || nightlyPrice <= maxPrice;
     final matchesGuests = guests == null || maxGuests >= guests;
+    final normalizedName = nameQuery.trim().toLowerCase();
+    final matchesName =
+        normalizedName.isEmpty || title.toLowerCase().contains(normalizedName);
+    final matchesAvailability = !onlyAvailable || hasAvailability;
     return status == ListingStatus.active &&
         matchesDestination &&
         matchesPrice &&
-        matchesGuests;
+        matchesGuests &&
+        matchesName &&
+        matchesAvailability;
   }
 
   AlojaListing addReview(ListingReview review) {

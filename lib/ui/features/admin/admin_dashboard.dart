@@ -2,13 +2,20 @@
 // Panel del Administrador: gestión de usuarios, ofertas, mantenimiento,
 // moderación, métricas, modificación de PINs.
 
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../../data/services/listing_service.dart';
 import '../../../data/services/operator_request_service.dart';
 import '../../../data/services/pin_service.dart';
+import '../../../data/services/support_ticket_service.dart';
+import '../../../data/services/user_profile_service.dart';
 import '../../../domain/models/app_user.dart';
 import '../../../domain/models/listing.dart';
 import '../../../domain/models/operator_request.dart';
+import '../../../domain/models/support_ticket.dart';
 
 class AdminDashboard extends StatefulWidget {
   const AdminDashboard({
@@ -37,16 +44,34 @@ class _AdminDashboardState extends State<AdminDashboard>
   late TabController _tabController;
   final _pinService = PinService();
   final _operatorRequestService = OperatorRequestService();
+  final _supportTicketService = SupportTicketService();
+  final _listingService = ListingService();
+  final _userProfileService = FirestoreUserProfileService();
+
+  // Listas en tiempo real desde Firestore (no dependen del snapshot del parent)
+  List<AlojaListing> _liveListings = [];
+  List<AppUser> _liveUsers = [];
+  StreamSubscription<List<AlojaListing>>? _listingsSub;
+  StreamSubscription<List<AppUser>>? _usersSub;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 6, vsync: this);
+    // Suscribirse a los streams propios para tener datos siempre actualizados
+    _listingsSub = _listingService.watchListings().listen((listings) {
+      if (mounted) setState(() => _liveListings = listings);
+    });
+    _usersSub = _userProfileService.watchUsers().listen((users) {
+      if (mounted) setState(() => _liveUsers = users);
+    });
   }
 
   @override
   void dispose() {
     _tabController.dispose();
+    _listingsSub?.cancel();
+    _usersSub?.cancel();
     super.dispose();
   }
 
@@ -68,9 +93,9 @@ class _AdminDashboardState extends State<AdminDashboard>
             Tab(icon: Icon(Icons.dashboard_outlined), text: 'Panel'),
             Tab(icon: Icon(Icons.assignment_ind_outlined), text: 'Solicitudes'),
             Tab(icon: Icon(Icons.people_outlined), text: 'Usuarios'),
-            Tab(icon: Icon(Icons.home_work_outlined), text: 'Posadas'),
             Tab(icon: Icon(Icons.settings_outlined), text: 'Config.'),
             Tab(icon: Icon(Icons.pin_outlined), text: 'PINs'),
+            Tab(icon: Icon(Icons.support_agent_outlined), text: 'Soporte'),
           ],
         ),
       ),
@@ -78,94 +103,29 @@ class _AdminDashboardState extends State<AdminDashboard>
         controller: _tabController,
         children: [
           _MetricsDashboard(
-            totalUsers: widget.allUsers.length,
-            totalListings: widget.allListings.length,
-            activeListings: widget.allListings
+            totalUsers: _liveUsers.length,
+            totalListings: _liveListings.length,
+            activeListings: _liveListings
                 .where((l) => l.status == ListingStatus.active)
                 .length,
-            pendingListings: widget.allListings
+            pendingListings: _liveListings
                 .where((l) => l.status == ListingStatus.pendingApproval)
                 .length,
           ),
           _OperatorRequestsTab(requestService: _operatorRequestService),
-          _UsersTab(users: widget.allUsers, onUpdateUser: widget.onUpdateUser),
-          _ListingsAdminTab(
-            listings: widget.allListings,
-            onApprove: (l) =>
-                widget.onSaveListing(l.copyWith(status: ListingStatus.active)),
-            onReject: (l) => widget.onSaveListing(
-              l.copyWith(status: ListingStatus.rejected),
-            ),
-            onEdit: (l) => _openEditListing(context, l),
-            onDelete: widget.onDeleteListing,
-          ),
+          _UsersTab(users: _liveUsers, onUpdateUser: widget.onUpdateUser),
           const _MaintenanceTab(),
-          _PinManagementTab(pinService: _pinService),
+          _PinManagementTab(
+            pinService: _pinService,
+            users: _liveUsers,
+            userProfileService: _userProfileService,
+          ),
+          _SupportTicketsTab(ticketService: _supportTicketService),
         ],
       ),
     );
   }
 
-  Future<void> _openEditListing(
-    BuildContext context,
-    AlojaListing listing,
-  ) async {
-    final titleC = TextEditingController(text: listing.title);
-    final priceC = TextEditingController(text: listing.nightlyPrice.toString());
-    final maxResC = TextEditingController(
-      text: listing.maxReservations.toString(),
-    );
-    final formKey = GlobalKey<FormState>();
-
-    final saved = await showDialog<AlojaListing>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Editar oferta (Admin)'),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _adminField(titleC, 'Título'),
-              _adminField(priceC, 'Precio/noche', type: TextInputType.number),
-              _adminField(
-                maxResC,
-                'Máx. reservas (0=sin límite)',
-                type: TextInputType.number,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (!formKey.currentState!.validate()) return;
-              Navigator.pop(
-                context,
-                listing.copyWith(
-                  title: titleC.text.trim(),
-                  nightlyPrice: int.parse(priceC.text.trim()),
-                  maxReservations: int.tryParse(maxResC.text.trim()) ?? 0,
-                ),
-              );
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
-    );
-
-    for (final c in [titleC, priceC, maxResC]) {
-      c.dispose();
-    }
-    if (saved != null) {
-      widget.onSaveListing(saved);
-    }
-  }
 }
 
 class _OperatorRequestsTab extends StatelessWidget {
@@ -266,9 +226,16 @@ class _OperatorRequestsTab extends StatelessWidget {
         content: TextField(
           controller: pinController,
           keyboardType: TextInputType.number,
+          maxLength: 5,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(5),
+          ],
           decoration: const InputDecoration(
             labelText: 'PIN',
             border: OutlineInputBorder(),
+            counterText: '',
+            helperText: 'Máximo 5 dígitos',
           ),
         ),
         actions: [
@@ -297,29 +264,62 @@ class _OperatorRequestsTab extends StatelessWidget {
   }
 }
 
-Widget _adminField(
-  TextEditingController c,
-  String label, {
-  TextInputType type = TextInputType.text,
-}) {
-  return Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: TextFormField(
-      controller: c,
-      keyboardType: type,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-      ),
-      validator: (v) {
-        if (v == null || v.trim().isEmpty) return 'Campo requerido';
-        if (type == TextInputType.number && int.tryParse(v.trim()) == null) {
-          return 'Número válido';
+// ── Soporte / servicio al cliente (solo admin) ────────────────────────────
+class _SupportTicketsTab extends StatelessWidget {
+  const _SupportTicketsTab({required this.ticketService});
+
+  final SupportTicketService ticketService;
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<SupportTicket>>(
+      stream: ticketService.watchTickets(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
         }
-        return null;
+        final tickets = snapshot.data ?? const <SupportTicket>[];
+        if (tickets.isEmpty) {
+          return const Center(child: Text('No hay consultas de soporte'));
+        }
+        return ListView.builder(
+          padding: const EdgeInsets.all(16),
+          itemCount: tickets.length,
+          itemBuilder: (context, index) {
+            final ticket = tickets[index];
+            final isPending = ticket.status == SupportTicketStatus.pending;
+            return Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: isPending
+                      ? const Color(0xFFD4A853)
+                      : const Color(0xFFE2E6D7),
+                  child: Icon(
+                    isPending ? Icons.pending_actions : Icons.check,
+                    color: isPending ? Colors.white : const Color(0xFF1B4332),
+                  ),
+                ),
+                title: Text(ticket.subject),
+                subtitle: Text(
+                  '${categoryLabel(ticket.category)} · ${ticket.userName} '
+                  '(${ticket.userEmail})\n${ticket.description}',
+                ),
+                isThreeLine: true,
+                trailing: isPending
+                    ? FilledButton(
+                        onPressed: () =>
+                            ticketService.markResolved(ticket.id),
+                        child: const Text('Marcar resuelto'),
+                      )
+                    : const Chip(label: Text('Resuelto')),
+              ),
+            );
+          },
+        );
       },
-    ),
-  );
+    );
+  }
 }
 
 // ── Panel de Métricas ─────────────────────────────────────────────────────
@@ -573,129 +573,6 @@ class _UsersTab extends StatelessWidget {
 }
 
 // ── Gestión de Ofertas (Admin) ────────────────────────────────────────────
-class _ListingsAdminTab extends StatelessWidget {
-  const _ListingsAdminTab({
-    required this.listings,
-    required this.onApprove,
-    required this.onReject,
-    required this.onEdit,
-    required this.onDelete,
-  });
-
-  final List<AlojaListing> listings;
-  final ValueChanged<AlojaListing> onApprove;
-  final ValueChanged<AlojaListing> onReject;
-  final ValueChanged<AlojaListing> onEdit;
-  final ValueChanged<AlojaListing> onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    // Mostrar pendientes primero
-    final sorted = [...listings]
-      ..sort((a, b) {
-        if (a.status == ListingStatus.pendingApproval) return -1;
-        if (b.status == ListingStatus.pendingApproval) return 1;
-        return 0;
-      });
-
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: sorted.length,
-      itemBuilder: (context, i) {
-        final l = sorted[i];
-        final isPending = l.status == ListingStatus.pendingApproval;
-        return Card(
-          margin: const EdgeInsets.only(bottom: 10),
-          color: isPending ? const Color(0xFFFFFDE7) : null,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    if (isPending)
-                      Container(
-                        margin: const EdgeInsets.only(right: 8),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.orange,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Text(
-                          'PENDIENTE',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    Expanded(
-                      child: Text(
-                        l.title,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ],
-                ),
-                Text('${l.city} · ${l.priceLabel}'),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    if (isPending) ...[
-                      FilledButton.icon(
-                        onPressed: () => onApprove(l),
-                        icon: const Icon(Icons.check, size: 16),
-                        label: const Text('Aprobar'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: Colors.green,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => onReject(l),
-                        icon: const Icon(Icons.close, size: 16),
-                        label: const Text('Rechazar'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.red,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ),
-                    ],
-                    OutlinedButton.icon(
-                      onPressed: () => onEdit(l),
-                      icon: const Icon(Icons.edit_outlined, size: 16),
-                      label: const Text('Editar'),
-                      style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => onDelete(l),
-                      icon: const Icon(Icons.delete_outline, size: 16),
-                      label: const Text('Eliminar'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.red,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-// ── Mantenimiento (tablas del sistema) ────────────────────────────────────
 class _MaintenanceTab extends StatefulWidget {
   const _MaintenanceTab();
 
@@ -837,186 +714,187 @@ class _TableSection extends StatelessWidget {
 }
 
 // ── Gestión de PINs (solo admin) ──────────────────────────────────────────
+// ── Gestión de operadores y PINs (solo admin) ─────────────────────────────
 class _PinManagementTab extends StatefulWidget {
-  const _PinManagementTab({required this.pinService});
+  const _PinManagementTab({
+    required this.pinService,
+    required this.users,
+    required this.userProfileService,
+  });
+
   final PinService pinService;
+  final List<AppUser> users;
+  final FirestoreUserProfileService userProfileService;
 
   @override
   State<_PinManagementTab> createState() => _PinManagementTabState();
 }
 
 class _PinManagementTabState extends State<_PinManagementTab> {
-  final _operatorPinC = TextEditingController();
-  final _adminPinC = TextEditingController();
-  bool _loading = false;
-  bool _saved = false;
-  bool _showOperator = false;
-  bool _showAdmin = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadPins();
-  }
-
-  Future<void> _loadPins() async {
-    setState(() => _loading = true);
-    final opPin = await widget.pinService.getPin(isAdmin: false);
-    final admPin = await widget.pinService.getPin(isAdmin: true);
-    if (mounted) {
-      _operatorPinC.text = opPin;
-      _adminPinC.text = admPin;
-      setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _savePins() async {
-    final opPin = _operatorPinC.text.trim();
-    final admPin = _adminPinC.text.trim();
-    if (opPin.isEmpty || admPin.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Los PINs no pueden estar vacíos'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-    if (opPin == admPin) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Los PINs deben ser distintos'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-    setState(() => _loading = true);
-    await widget.pinService.updatePin(
-      newOperatorPin: opPin,
-      newAdminPin: admPin,
-    );
-    setState(() {
-      _loading = false;
-      _saved = true;
-    });
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('PINs actualizados correctamente'),
-        backgroundColor: Color(0xFF1B4332),
-      ),
-    );
-    Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _saved = false);
-    });
-  }
-
-  @override
-  void dispose() {
-    _operatorPinC.dispose();
-    _adminPinC.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Gestión de PINs',
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Solo el administrador puede modificar estos PINs.\n'
-            'Los PINs son requeridos al registrarse como Operador o Administrador.',
-            style: TextStyle(color: Colors.black54),
-          ),
-          const SizedBox(height: 28),
-          if (_loading)
-            const Center(child: CircularProgressIndicator())
-          else ...[
-            _PinField(
-              label: 'PIN de Operador Turístico',
-              controller: _operatorPinC,
-              obscure: !_showOperator,
-              onToggle: () => setState(() => _showOperator = !_showOperator),
-              color: const Color(0xFFD4A853),
-            ),
-            const SizedBox(height: 16),
-            _PinField(
-              label: 'PIN de Administrador',
-              controller: _adminPinC,
-              obscure: !_showAdmin,
-              onToggle: () => setState(() => _showAdmin = !_showAdmin),
-              color: const Color(0xFFBF6B3D),
-            ),
-            const SizedBox(height: 28),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _loading ? null : _savePins,
-                icon: Icon(_saved ? Icons.check : Icons.save_outlined),
-                label: Text(_saved ? 'PINs guardados' : 'Guardar PINs'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: _saved
-                      ? Colors.green
-                      : const Color(0xFF1B4332),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-              ),
-            ),
+  Future<void> _changePinDialog(BuildContext context, AppUser operator) async {
+    final pinController = TextEditingController();
+    final newPin = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Cambiar PIN de \${operator.firstName}'),
+        content: TextField(
+          controller: pinController,
+          maxLength: 5,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(5),
           ],
+          decoration: const InputDecoration(
+            labelText: 'Nuevo PIN',
+            border: OutlineInputBorder(),
+            counterText: '',
+            helperText: 'Máximo 5 dígitos',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final v = pinController.text.trim();
+              if (v.isNotEmpty) Navigator.pop(ctx, v);
+            },
+            child: const Text('Guardar'),
+          ),
         ],
       ),
     );
+    pinController.dispose();
+    if (newPin == null || !context.mounted) return;
+    final updated = operator.copyWith(
+      operatorPin: newPin,
+      hasUnreadOperatorPin: true,
+    );
+    await widget.userProfileService.updateUser(updated);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('PIN de \${operator.firstName} actualizado'),
+        backgroundColor: const Color(0xFF1B4332),
+      ),
+    );
   }
-}
 
-class _PinField extends StatelessWidget {
-  const _PinField({
-    required this.label,
-    required this.controller,
-    required this.obscure,
-    required this.onToggle,
-    required this.color,
-  });
-
-  final String label;
-  final TextEditingController controller;
-  final bool obscure;
-  final VoidCallback onToggle;
-  final Color color;
+  Future<void> _removeOperatorRole(BuildContext context, AppUser operator) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Quitar rol de operador'),
+        content: Text(
+          '¿Seguro que quieres quitarle el rol de operador a \${operator.name}? '
+          'Pasará a ser un viajero normal y perderá acceso a sus publicaciones.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Quitar rol'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final updated = operator.copyWith(
+      role: UserRole.traveler,
+      operatorPin: '',
+      operatorRequestStatus: '',
+    );
+    await widget.userProfileService.updateUser(updated);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('\${operator.name} ahora es viajero'),
+        backgroundColor: Colors.orange,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final operators = widget.users
+        .where((u) => u.role == UserRole.operator)
+        .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: TextStyle(fontWeight: FontWeight.bold, color: color),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: controller,
-          obscureText: obscure,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            border: const OutlineInputBorder(),
-            prefixIcon: Icon(Icons.pin_outlined, color: color),
-            suffixIcon: IconButton(
-              icon: Icon(obscure ? Icons.visibility_off : Icons.visibility),
-              onPressed: onToggle,
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+          child: Text(
+            'Gestión de operadores',
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
           ),
         ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: Text(
+            'Aquí puedes ver todos los operadores turísticos, cambiar su PIN asignado, o quitarles el rol.',
+            style: TextStyle(color: Colors.black54),
+          ),
+        ),
+        if (operators.isEmpty)
+          const Expanded(child: Center(child: Text('No hay operadores registrados')))
+        else
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: operators.length,
+              itemBuilder: (context, i) {
+                final op = operators[i];
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: const Color(0xFF2D6A4F),
+                      child: Text(
+                        op.firstName.isNotEmpty ? op.firstName[0].toUpperCase() : '?',
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                    title: Text(op.name),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(op.email),
+                        if (op.operatorPin.isNotEmpty)
+                          Text(
+                            'PIN: \${op.operatorPin}',
+                            style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1B4332)),
+                          ),
+                      ],
+                    ),
+                    isThreeLine: true,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.pin_outlined),
+                          tooltip: 'Cambiar PIN',
+                          onPressed: () => _changePinDialog(context, op),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.person_remove_outlined, color: Colors.red),
+                          tooltip: 'Quitar rol de operador',
+                          onPressed: () => _removeOperatorRole(context, op),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
       ],
     );
   }

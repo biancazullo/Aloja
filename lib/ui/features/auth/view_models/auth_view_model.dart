@@ -30,6 +30,7 @@ class AuthViewModel extends ChangeNotifier {
     required String phone,
     required String gender,
     required String birthday,
+    String cedula = '',
     UserRole role = UserRole.traveler, // ← NUEVO parámetro
   }) {
     return _run(
@@ -40,6 +41,7 @@ class AuthViewModel extends ChangeNotifier {
         phone: phone,
         gender: gender,
         birthday: birthday,
+        cedula: cedula,
         role: role,
       ),
     );

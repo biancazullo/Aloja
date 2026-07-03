@@ -8,6 +8,7 @@ class AppUser {
     required this.id,
     required this.name,
     required this.email,
+    this.cedula = '',
     this.phone = '',
     this.gender = '',
     this.birthday = '',
@@ -21,6 +22,10 @@ class AppUser {
   final String id;
   final String name;
   final String email;
+  // Cedula de identidad venezolana del usuario. Se usa como dato de
+  // identificacion interna (no como clave del documento de Firestore, que
+  // sigue siendo el UID de Firebase Auth por razones de seguridad/reglas).
+  final String cedula;
   final String phone;
   final String gender;
   final String birthday;
@@ -45,6 +50,7 @@ class AppUser {
       'id': id,
       'name': name,
       'email': email,
+      'cedula': cedula,
       'phone': phone,
       'gender': gender,
       'birthday': birthday,
@@ -61,6 +67,7 @@ class AppUser {
       'id': id,
       'name': name,
       'email': email,
+      'cedula': cedula,
       'phone': phone,
       'gender': gender,
       'birthday': birthday,
@@ -77,6 +84,7 @@ class AppUser {
       id: id,
       name: (profile['name'] ?? '').toString(),
       email: (profile['email'] ?? '').toString(),
+      cedula: (profile['cedula'] ?? '').toString(),
       phone: (profile['phone'] ?? '').toString(),
       gender: (profile['gender'] ?? '').toString(),
       birthday: (profile['birthday'] ?? '').toString(),
@@ -98,6 +106,7 @@ class AppUser {
     String? id,
     String? name,
     String? email,
+    String? cedula,
     String? phone,
     String? gender,
     String? birthday,
@@ -111,6 +120,7 @@ class AppUser {
       id: id ?? this.id,
       name: name ?? this.name,
       email: email ?? this.email,
+      cedula: cedula ?? this.cedula,
       phone: phone ?? this.phone,
       gender: gender ?? this.gender,
       birthday: birthday ?? this.birthday,

@@ -7,6 +7,7 @@ import 'data/repositories/auth_repository.dart';
 import 'data/services/operator_request_service.dart';
 import 'domain/models/app_user.dart';
 import 'ui/features/auth/view_models/auth_view_model.dart';
+import 'ui/features/support/support_page.dart';
 
 class ProfilePage extends StatefulWidget {
   final Map<String, String> userData;
@@ -23,9 +24,11 @@ class _ProfilePageState extends State<ProfilePage> {
 
   // Controladores para el formulario de edición
   late TextEditingController _nameController;
+  late TextEditingController _cedulaController;
   late TextEditingController _emailController;
   late TextEditingController _phoneController;
   late TextEditingController _birthdayController;
+  final _editFormKey = GlobalKey<FormState>();
   String _selectedGender = 'Otro';
   late final AuthViewModel _viewModel;
   final _operatorRequestService = OperatorRequestService();
@@ -47,6 +50,9 @@ class _ProfilePageState extends State<ProfilePage> {
 
     _nameController = TextEditingController(
       text: _currentUserData['name'] ?? '',
+    );
+    _cedulaController = TextEditingController(
+      text: _currentUserData['cedula'] ?? '',
     );
     _emailController = TextEditingController(
       text: _currentUserData['email'] ?? '',
@@ -78,6 +84,7 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   void dispose() {
     _nameController.dispose();
+    _cedulaController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
     _birthdayController.dispose();
@@ -158,6 +165,7 @@ class _ProfilePageState extends State<ProfilePage> {
       id: _currentUserData['id'] ?? '',
       name: _currentUserData['name'] ?? '',
       email: _currentUserData['email'] ?? '',
+      cedula: _currentUserData['cedula'] ?? '',
       phone: _currentUserData['phone'] ?? '',
       gender: _currentUserData['gender'] ?? '',
       birthday: _currentUserData['birthday'] ?? '',
@@ -448,6 +456,7 @@ class _ProfilePageState extends State<ProfilePage> {
           onTap: () {
             setState(() {
               _nameController.text = _currentUserData['name'] ?? '';
+              _cedulaController.text = _currentUserData['cedula'] ?? '';
               _emailController.text = _currentUserData['email'] ?? '';
               _phoneController.text = _currentUserData['phone'] ?? '';
               _birthdayController.text =
@@ -458,21 +467,24 @@ class _ProfilePageState extends State<ProfilePage> {
           },
         ),
         _buildMenuButton(
-          icon: Icons.handyman_rounded,
-          title: 'Administrar reservas y publicaciones',
-          onTap: () => _showComingSoonSnackBar('Administración de reservas'),
-        ),
-        _buildMenuButton(
           icon: Icons.support_agent_rounded,
           title: 'Contacto con el servicio técnico al cliente',
-          onTap: () => _showComingSoonSnackBar('Servicio Técnico'),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (context) => SupportPage(user: _currentAppUser()),
+            ),
+          ),
         ),
-        _buildMenuButton(
-          icon: Icons.engineering_rounded,
-          title: 'Solicitud de operador',
-          onTap: _showOperatorRequestDialog,
-        ),
-        if ((_currentUserData['operatorRequestStatus'] ?? '') == 'pending')
+        if ((_currentUserData['role'] ?? 'traveler') != 'admin' &&
+            (_currentUserData['role'] ?? 'traveler') != 'operator')
+          _buildMenuButton(
+            icon: Icons.engineering_rounded,
+            title: 'Solicitud de operador',
+            onTap: _showOperatorRequestDialog,
+          ),
+        if ((_currentUserData['operatorRequestStatus'] ?? '') == 'pending' &&
+            (_currentUserData['role'] ?? 'traveler') != 'admin' &&
+            (_currentUserData['role'] ?? 'traveler') != 'operator')
           const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text(
@@ -480,7 +492,9 @@ class _ProfilePageState extends State<ProfilePage> {
               style: TextStyle(color: Colors.black54),
             ),
           ),
-        if ((_currentUserData['operatorRequestStatus'] ?? '') == 'rejected')
+        if ((_currentUserData['operatorRequestStatus'] ?? '') == 'rejected' &&
+            (_currentUserData['role'] ?? 'traveler') != 'admin' &&
+            (_currentUserData['role'] ?? 'traveler') != 'operator')
           const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text(
@@ -507,7 +521,9 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ],
       ),
-      child: Column(
+      child: Form(
+        key: _editFormKey,
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -539,10 +555,27 @@ class _ProfilePageState extends State<ProfilePage> {
             labelText: 'Nombre completo',
           ),
           _buildTextField(
+            controller: _cedulaController,
+            labelText: 'Cédula de identidad',
+            readOnly: true,
+          ),
+          _buildTextField(
             controller: _emailController,
             labelText: 'Correo electrónico',
+            readOnly: true,
           ),
-          _buildTextField(controller: _phoneController, labelText: 'Teléfono'),
+          _buildTextField(
+            controller: _phoneController,
+            labelText: 'Teléfono',
+            validator: (v) {
+              if (v == null || v.trim().isEmpty) return 'Ingresa tu teléfono';
+              final digits = v.trim().replaceAll(RegExp(r'\D'), '');
+              if (digits.length < 10 || digits.length > 11) {
+                return 'Ingresa un teléfono válido (ej: 04148888888)';
+              }
+              return null;
+            },
+          ),
 
           Padding(
             padding: const EdgeInsets.only(bottom: 20),
@@ -570,21 +603,7 @@ class _ProfilePageState extends State<ProfilePage> {
           _buildTextField(
             controller: _birthdayController,
             labelText: 'Fecha de nacimiento',
-            suffixIcon: Icons.calendar_today,
-            onSuffixTap: () async {
-              DateTime? pickedDate = await showDatePicker(
-                context: context,
-                initialDate: DateTime(1995, 1, 1),
-                firstDate: DateTime(1930),
-                lastDate: DateTime.now(),
-              );
-              if (pickedDate != null) {
-                setState(() {
-                  _birthdayController.text =
-                      "${pickedDate.day.toString().padLeft(2, '0')}/${pickedDate.month.toString().padLeft(2, '0')}/${pickedDate.year}";
-                });
-              }
-            },
+            readOnly: true,
           ),
 
           SizedBox(
@@ -592,12 +611,17 @@ class _ProfilePageState extends State<ProfilePage> {
             height: 55,
             child: ElevatedButton(
               onPressed: () async {
+                if (!_editFormKey.currentState!.validate()) return;
                 final updatedUser = AppUser(
                   id: _currentUserData['id'] ?? '',
                   name: _nameController.text.trim(),
-                  email: _emailController.text.trim(),
+                  // La cédula, el correo y la fecha de nacimiento no son
+                  // editables: siempre se conserva el valor original guardado,
+                  // sin importar lo que tengan los controladores del formulario.
+                  cedula: _currentUserData['cedula'] ?? '',
+                  email: _currentUserData['email'] ?? '',
                   phone: _phoneController.text.trim(),
-                  birthday: _birthdayController.text.trim(),
+                  birthday: _currentUserData['birthday'] ?? '',
                   gender: _selectedGender,
                   profileImage: _profileImageBytes != null
                       ? base64Encode(_profileImageBytes!)
@@ -655,6 +679,7 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -663,34 +688,35 @@ class _ProfilePageState extends State<ProfilePage> {
     required String labelText,
     IconData? suffixIcon,
     VoidCallback? onSuffixTap,
+    bool readOnly = false,
+    String? Function(String?)? validator,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 20),
       child: TextFormField(
         controller: controller,
+        readOnly: readOnly,
+        enabled: !readOnly,
+        validator: validator,
+        style: TextStyle(color: readOnly ? Colors.black54 : Colors.black87),
         decoration: InputDecoration(
           labelText: labelText,
           labelStyle: const TextStyle(color: Color(0xFF5A5A5A)),
+          helperText: readOnly ? 'No se puede modificar' : null,
+          filled: readOnly,
+          fillColor: readOnly ? const Color(0xFFEDEDED) : null,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
-          suffixIcon: suffixIcon != null
-              ? IconButton(
-                  icon: Icon(suffixIcon, color: const Color(0xFF1B4332)),
-                  onPressed: onSuffixTap,
-                )
-              : null,
+          suffixIcon: readOnly
+              ? const Icon(Icons.lock_outline, color: Colors.black38)
+              : (suffixIcon != null
+                    ? IconButton(
+                        icon: Icon(suffixIcon, color: const Color(0xFF1B4332)),
+                        onPressed: onSuffixTap,
+                      )
+                    : null),
         ),
       ),
     );
   }
 
-  void _showComingSoonSnackBar(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Funcionalidad de "$feature" estará disponible próximamente.',
-        ),
-        backgroundColor: const Color(0xFF1B4332),
-      ),
-    );
-  }
 }

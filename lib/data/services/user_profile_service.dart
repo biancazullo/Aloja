@@ -29,9 +29,7 @@ class FirestoreUserProfileService implements UserProfileService {
 
   @override
   Stream<List<AppUser>> watchUsers() {
-    return _users.orderBy('createdAt', descending: true).snapshots().map((
-      snapshot,
-    ) {
+    return _users.snapshots().map((snapshot) {
       return snapshot.docs.map((doc) {
         final data = doc.data();
         return AppUser.fromProfileMap(doc.id, _profileFromData(data));

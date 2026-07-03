@@ -6,9 +6,12 @@
 // 4. Rutas a TravelerDashboard / OperatorDashboard / AdminDashboard
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'data/repositories/auth_repository.dart';
 import 'data/services/listing_service.dart';
@@ -72,14 +75,71 @@ class _AlojaAppState extends State<AlojaApp> {
         colorScheme: ColorScheme.fromSeed(
           seedColor: kEmeraldLight,
           brightness: Brightness.dark,
+        ).copyWith(
+          // Fondo principal: gris oscuro cálido, no negro puro
+          surface: const Color(0xFF1A1F1C),
+          // Fondo de cards y contenedores secundarios
+          surfaceContainerHighest: const Color(0xFF252B27),
+          // Color primario: verde esmeralda suavizado para dark mode
+          primary: kEmeraldLight,
+          onPrimary: Colors.white,
+          // Textos sobre fondo oscuro
+          onSurface: const Color(0xFFE8EDE9),
+          onSurfaceVariant: const Color(0xFFB0BAB3),
         ),
         useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFF101418),
+        scaffoldBackgroundColor: const Color(0xFF141917),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF101418),
-          foregroundColor: Colors.white,
+          backgroundColor: Color(0xFF1A1F1C),
+          foregroundColor: Color(0xFFE8EDE9),
+          elevation: 0,
+          surfaceTintColor: Colors.transparent,
+        ),
+        cardTheme: const CardThemeData(
+          color: Color(0xFF252B27),
           elevation: 0,
         ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: const Color(0xFF2D342F),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFF3D4840)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xFF3D4840)),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: kEmeraldLight,
+            foregroundColor: const Color(0xFF0D1F14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(30),
+            ),
+          ),
+        ),
+        switchTheme: SwitchThemeData(
+          thumbColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? kEmeraldLight
+                : const Color(0xFF6B7A6E),
+          ),
+          trackColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? kEmeraldLight.withValues(alpha: 0.4)
+                : const Color(0xFF3D4840),
+          ),
+        ),
+        chipTheme: ChipThemeData(
+          backgroundColor: const Color(0xFF2D342F),
+          selectedColor: kEmeraldLight.withValues(alpha: 0.25),
+          labelStyle: const TextStyle(color: Color(0xFFE8EDE9)),
+          side: const BorderSide(color: Color(0xFF3D4840)),
+        ),
+        dividerColor: const Color(0xFF2D342F),
+        iconTheme: const IconThemeData(color: Color(0xFFB0BAB3)),
       ),
       home: AlojaHomePage(
         isDarkMode: _isDarkMode,
@@ -201,6 +261,56 @@ final List<AlojaListing> _seedListings = [
       ),
     ],
   ),
+  AlojaListing(
+    id: 'canaima-lagoon',
+    ownerId: 'host-5',
+    title: 'Campamento junto a la laguna de Canaima',
+    city: 'Canaima',
+    region: 'Estado Bolívar',
+    nightlyPrice: 95,
+    maxGuests: 4,
+    imageUrl: _imageProxy(
+      'https://commons.wikimedia.org/wiki/Special:FilePath/Salto_del_Angel-Canaima-Venezuela03.JPG',
+    ),
+    tag: 'Popular',
+    rating: 4.9,
+    status: ListingStatus.active,
+    maxReservations: 6,
+    accommodationType: 'Posada',
+    category: 'Premium',
+    reviews: const [
+      ListingReview(
+        author: 'Andrea',
+        rating: 5,
+        comment: 'La vista al Salto Angel desde el campamento es unica.',
+      ),
+    ],
+  ),
+  AlojaListing(
+    id: 'choroni-beach',
+    ownerId: 'host-6',
+    title: 'Posada colonial en Choroní',
+    city: 'Choroní',
+    region: 'Estado Aragua',
+    nightlyPrice: 55,
+    maxGuests: 4,
+    imageUrl: _imageProxy(
+      'https://commons.wikimedia.org/wiki/Special:FilePath/Beach_choroni_venezuela.jpg',
+    ),
+    tag: 'Nuevo',
+    rating: 4.7,
+    status: ListingStatus.active,
+    maxReservations: 6,
+    accommodationType: 'Posada',
+    category: 'Estándar',
+    reviews: const [
+      ListingReview(
+        author: 'Luis',
+        rating: 4,
+        comment: 'Cerca de la playa y el pueblo colonial, muy tranquilo.',
+      ),
+    ],
+  ),
 ];
 
 // ── HOME PAGE ──────────────────────────────────────────────────────────────
@@ -224,6 +334,8 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
   final _destinationController = TextEditingController();
   final _maxPriceController = TextEditingController();
   final _guestsController = TextEditingController();
+  final _nameQueryController = TextEditingController();
+  bool _onlyAvailable = false;
   final _scrollController = ScrollController();
 
   late List<AlojaListing> _listings;
@@ -239,6 +351,7 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
   String _userId = '';
   String _userFullName = '';
   String _userEmail = '';
+  String _userCedula = '';
   String _userPhone = '';
   String _userGender = '';
   String _userBirthday = '';
@@ -262,6 +375,8 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
             destination: _destinationController.text,
             maxPrice: maxPrice,
             guests: guests,
+            nameQuery: _nameQueryController.text,
+            onlyAvailable: _onlyAvailable,
           ),
         )
         .toList();
@@ -281,7 +396,16 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
 
     _listingService = ListingService();
     _userProfileService = FirestoreUserProfileService();
-    unawaited(_listingService!.seedIfEmpty(_seedListings));
+    unawaited(
+      _listingService!.ensureSeedListings(_seedListings).catchError((
+        Object e,
+      ) {
+        // Si esto falla (por ejemplo por reglas de seguridad de Firestore
+        // que no dejan escribir publicaciones de otro "dueño"), se ve en
+        // la consola de depuracion en vez de fallar en silencio.
+        debugPrint('No se pudieron sembrar las publicaciones demo: $e');
+      }),
+    );
     _listingsSub = _listingService!.watchListings().listen((listings) {
       if (!mounted || listings.isEmpty) return;
       setState(() => _listings = listings);
@@ -303,6 +427,7 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
     _destinationController.dispose();
     _maxPriceController.dispose();
     _guestsController.dispose();
+    _nameQueryController.dispose();
     _scrollController.dispose();
     _listingsSub?.cancel();
     _usersSub?.cancel();
@@ -314,6 +439,7 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
     _userId = user.id;
     _userFullName = user.name;
     _userEmail = user.email;
+    _userCedula = user.cedula;
     _userPhone = user.phone;
     _userGender = user.gender;
     _userBirthday = user.birthday;
@@ -340,10 +466,11 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
               'id': _userId,
               'name': _userFullName,
               'email': _userEmail,
+              'cedula': _userCedula,
               'phone': _userPhone,
               'gender': _userGender,
               'birthday': _userBirthday,
-              'role': _user.name,
+              'role': _userRole.name,
               'profileImage': _profileImage,
               'operatorPin': _operatorPin,
               'hasUnreadOperatorPin': _hasUnreadOperatorPin.toString(),
@@ -359,6 +486,7 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
           _userId = '';
           _userFullName = '';
           _userEmail = '';
+          _userCedula = '';
           _userPhone = '';
           _userGender = '';
           _userBirthday = '';
@@ -374,6 +502,7 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
           _userFullName = result['name'] ?? _userFullName;
           _userId = result['id'] ?? _userId;
           _userEmail = result['email'] ?? _userEmail;
+          _userCedula = result['cedula'] ?? _userCedula;
           _userPhone = result['phone'] ?? _userPhone;
           _userGender = result['gender'] ?? _userGender;
           _userBirthday = result['birthday'] ?? _userBirthday;
@@ -531,12 +660,17 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
     );
   }
 
-  void _runSearch() {
-    setState(() => _selectedNav = 1);
-    _scrollController.animateTo(
-      540,
-      duration: const Duration(milliseconds: 450),
-      curve: Curves.easeOut,
+  // Pantalla dedicada de busqueda (con filtros por tipo de alojamiento).
+  // Se abre desde la lupa de la barra superior.
+  void _openSearchScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => _SearchScreen(
+          listingService: _listingService,
+          initialListings: _listings,
+          onReserve: (listing) => _openPaymentFlow(listing),
+        ),
+      ),
     );
   }
 
@@ -562,90 +696,244 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
     final imageController = TextEditingController(
       text: listing?.imageUrl ?? '',
     );
+    Uint8List? pickedImageBytes;
     final maxResController = TextEditingController(
       text: listing?.maxReservations.toString() ?? '0',
     );
-    final formKey = GlobalKey<FormState>();
+    // Variables de dropdown FUERA del StatefulBuilder para evitar el error
+    // _dependents.isEmpty. El StatefulBuilder solo las lee/escribe via setDialogState.
+    String typeValue = () {
+      const types = ['Hotel', 'Posada', 'Cabaña', 'Apartamento', 'Resort'];
+      final v = listing?.accommodationType ?? '';
+      return types.contains(v) ? v : types.first;
+    }();
+    String catValue = () {
+      const cats = ['Estándar', 'Premium', 'Económico', 'Lujo'];
+      final v = listing?.category ?? '';
+      return cats.contains(v) ? v : cats.first;
+    }();
 
+    // NO usamos Form + GlobalKey dentro del diálogo con StatefulBuilder porque
+    // genera el error _dependents.isEmpty. Validamos manualmente en el onPressed.
+    String? errorMsg;
+
+    if (!mounted) return;
     final saved = await showDialog<AlojaListing>(
       context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text(
-            listing == null ? 'Nueva publicacion' : 'Editar publicacion',
-          ),
-          content: SizedBox(
-            width: 520,
-            child: Form(
-              key: formKey,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _DialogField(controller: titleController, label: 'Titulo'),
-                    _DialogField(controller: cityController, label: 'Ciudad'),
-                    _DialogField(controller: regionController, label: 'Region'),
-                    _DialogField(
-                      controller: priceController,
-                      label: 'Precio por noche',
-                      keyboardType: TextInputType.number,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            // Validación manual (sin Form widget)
+            bool validateFields() {
+              if (titleController.text.trim().isEmpty) {
+                setDialogState(() => errorMsg = 'El título es obligatorio');
+                return false;
+              }
+              if (cityController.text.trim().isEmpty) {
+                setDialogState(() => errorMsg = 'La ciudad es obligatoria');
+                return false;
+              }
+              if (int.tryParse(priceController.text.trim()) == null) {
+                setDialogState(() => errorMsg = 'Precio inválido');
+                return false;
+              }
+              if (int.tryParse(guestsController.text.trim()) == null) {
+                setDialogState(() => errorMsg = 'Huéspedes inválido');
+                return false;
+              }
+              setDialogState(() => errorMsg = null);
+              return true;
+            }
+
+            return AlertDialog(
+              title: Text(
+                listing == null ? 'Nueva publicacion' : 'Editar publicacion',
+              ),
+              content: SizedBox(
+                width: 520,
+                child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (errorMsg != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Text(
+                              errorMsg!,
+                              style: const TextStyle(color: Colors.red),
+                            ),
+                          ),
+                        _DialogField(
+                          controller: titleController,
+                          label: 'Titulo',
+                        ),
+                        _DialogField(
+                          controller: cityController,
+                          label: 'Ciudad',
+                        ),
+                        _DialogField(
+                          controller: regionController,
+                          label: 'Region',
+                        ),
+                        _DialogField(
+                          controller: priceController,
+                          label: 'Precio por noche',
+                          keyboardType: TextInputType.number,
+                        ),
+                        _DialogField(
+                          controller: guestsController,
+                          label: 'Huespedes maximos',
+                          keyboardType: TextInputType.number,
+                        ),
+                        _DialogField(
+                          controller: maxResController,
+                          label: 'Cantidad max. de reservas (0 = sin limite)',
+                          keyboardType: TextInputType.number,
+                        ),
+                        // Tipo de alojamiento
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: DropdownButtonFormField<String>(
+                            initialValue: typeValue,
+                            decoration: const InputDecoration(
+                              labelText: 'Tipo de alojamiento',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: ['Hotel', 'Posada', 'Cabaña', 'Apartamento', 'Resort']
+                                .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                                .toList(),
+                            onChanged: (v) =>
+                                setDialogState(() => typeValue = v ?? typeValue),
+                          ),
+                        ),
+                        // Categoría
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: DropdownButtonFormField<String>(
+                            initialValue: catValue,
+                            decoration: const InputDecoration(
+                              labelText: 'Categoría',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: ['Estándar', 'Premium', 'Económico', 'Lujo']
+                                .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                                .toList(),
+                            onChanged: (v) =>
+                                setDialogState(() => catValue = v ?? catValue),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Imagen del alojamiento',
+                            style: Theme.of(dialogContext).textTheme.labelLarge,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (pickedImageBytes != null)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.memory(
+                              pickedImageBytes!,
+                              height: 140,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                            ),
+                          )
+                        else if (imageController.text.trim().isNotEmpty)
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: SizedBox(
+                              height: 140,
+                              width: double.infinity,
+                              child: buildListingImage(
+                                imageController.text.trim(),
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final picked = await ImagePicker().pickImage(
+                                source: ImageSource.gallery,
+                                imageQuality: 80,
+                              );
+                              if (picked == null) return;
+                              final bytes = await picked.readAsBytes();
+                              setDialogState(() => pickedImageBytes = bytes);
+                            },
+                            icon: const Icon(Icons.add_photo_alternate_outlined),
+                            label: const Text('Elegir imagen de la galeria'),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        _DialogField(
+                          controller: imageController,
+                          label: 'O pega una URL de imagen (opcional)',
+                          validator: (_) => null,
+                        ),
+                      ],
                     ),
-                    _DialogField(
-                      controller: guestsController,
-                      label: 'Huespedes maximos',
-                      keyboardType: TextInputType.number,
-                    ),
-                    _DialogField(
-                      controller: maxResController,
-                      label: 'Cantidad max. de reservas (0 = sin limite)',
-                      keyboardType: TextInputType.number,
-                    ),
-                    _DialogField(
-                      controller: imageController,
-                      label: 'URL de imagen',
-                      validator: (_) => null,
-                    ),
-                  ],
                 ),
               ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (!formKey.currentState!.validate()) return;
-                final next = AlojaListing(
-                  id:
-                      listing?.id ??
-                      'listing-${DateTime.now().microsecondsSinceEpoch}',
-                  ownerId: _userId,
-                  title: titleController.text.trim(),
-                  city: cityController.text.trim(),
-                  region: regionController.text.trim(),
-                  nightlyPrice: int.parse(priceController.text.trim()),
-                  maxGuests: int.parse(guestsController.text.trim()),
-                  imageUrl: imageController.text.trim().isEmpty
-                      ? _seedListings.first.imageUrl
-                      : imageController.text.trim(),
-                  tag: listing?.tag ?? 'Anfitrion',
-                  rating: listing?.rating ?? 0,
-                  reviews: listing?.reviews ?? const [],
-                  status: _userRole == UserRole.admin
-                      ? listing?.status ?? ListingStatus.active
-                      : listing?.status ?? ListingStatus.pendingApproval,
-                  maxReservations:
-                      int.tryParse(maxResController.text.trim()) ?? 0,
-                  currentReservations: listing?.currentReservations ?? 0,
-                );
-                Navigator.pop(context, next);
-              },
-              child: const Text('Guardar'),
-            ),
-          ],
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    if (!validateFields()) return;
+                    final resolvedImage = pickedImageBytes != null
+                        ? 'data:image/jpeg;base64,${base64Encode(pickedImageBytes!)}'
+                        : (imageController.text.trim().isEmpty
+                              ? _seedListings.first.imageUrl
+                              : imageController.text.trim());
+                    final next = AlojaListing(
+                      id:
+                          listing?.id ??
+                          'listing-${DateTime.now().microsecondsSinceEpoch}',
+                      ownerId: _userId,
+                      title: titleController.text.trim(),
+                      city: cityController.text.trim(),
+                      region: regionController.text.trim(),
+                      nightlyPrice: int.parse(priceController.text.trim()),
+                      maxGuests: int.parse(guestsController.text.trim()),
+                      imageUrl: resolvedImage,
+                      tag: listing?.tag ?? 'Anfitrion',
+                      rating: listing?.rating ?? 0,
+                      reviews: listing?.reviews ?? const [],
+                      status: _userRole == UserRole.admin
+                          ? listing?.status ?? ListingStatus.active
+                          : listing?.status ?? ListingStatus.pendingApproval,
+                      maxReservations:
+                          int.tryParse(maxResController.text.trim()) ?? 0,
+                      currentReservations: listing?.currentReservations ?? 0,
+                      accommodationType: typeValue,
+                      category: catValue,
+                    );
+                    // Evita el crash "_dependents.isEmpty is not true": si
+                    // algun campo del Form todavia tiene el foco (teclado
+                    // abierto) al momento de cerrar el dialogo, Flutter
+                    // puede intentar desmontar el Form mientras ese campo
+                    // aun depende de el. Quitamos el foco y diferimos el
+                    // pop al siguiente frame para que el desenfoque
+                    // termine de procesarse antes de cerrar.
+                    FocusScope.of(dialogContext).unfocus();
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (dialogContext.mounted) {
+                        Navigator.pop(dialogContext, next);
+                      }
+                    });
+                  },
+                  child: const Text('Guardar'),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -920,13 +1208,22 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
             onAccountTap: _openAccount,
             onRoleDashboardTap: _openRoleDashboard,
             onNavTap: (index) => setState(() => _selectedNav = index),
+            onSearchTap: _openSearchScreen,
+            onLogoTap: () => _scrollController.animateTo(
+              0,
+              duration: const Duration(milliseconds: 400),
+              curve: Curves.easeOut,
+            ),
           ),
           SliverToBoxAdapter(
             child: _HeroSection(
               destinationController: _destinationController,
               maxPriceController: _maxPriceController,
               guestsController: _guestsController,
-              onSearch: _runSearch,
+              nameQueryController: _nameQueryController,
+              onlyAvailable: _onlyAvailable,
+              onOnlyAvailableChanged: (v) =>
+                  setState(() => _onlyAvailable = v),
             ),
           ),
           SliverToBoxAdapter(
@@ -934,7 +1231,7 @@ class _AlojaHomePageState extends State<AlojaHomePage> {
               title: 'Alojamientos disponibles',
               subtitle: '${filteredListings.length} resultados filtrados',
               actionLabel: 'Nueva publicacion',
-              showAction: _isLoggedIn && _canManageListings,
+              showAction: _isLoggedIn && _userRole == UserRole.operator,
               onAction: () => _openListingForm(),
             ),
           ),
@@ -997,6 +1294,8 @@ class _AlojaAppBar extends StatelessWidget {
     required this.onAccountTap,
     required this.onRoleDashboardTap,
     required this.onNavTap,
+    required this.onSearchTap,
+    required this.onLogoTap,
   });
 
   final int selectedNav;
@@ -1009,6 +1308,8 @@ class _AlojaAppBar extends StatelessWidget {
   final VoidCallback onAccountTap;
   final VoidCallback onRoleDashboardTap;
   final ValueChanged<int> onNavTap;
+  final VoidCallback onSearchTap;
+  final VoidCallback onLogoTap;
 
   String get _roleLabel {
     switch (userRole) {
@@ -1034,37 +1335,29 @@ class _AlojaAppBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const navItems = ['Inicio', 'Busqueda', 'Publicaciones'];
     return SliverAppBar(
       pinned: true,
       toolbarHeight: 72,
       titleSpacing: 20,
       title: Row(
         children: [
-          const Text(
-            'ALOJA',
-            style: TextStyle(
-              fontWeight: FontWeight.w900,
-              letterSpacing: 4,
-              color: kEmerald,
-            ),
+          IconButton(
+            onPressed: onSearchTap,
+            icon: const Icon(Icons.search, color: kEmerald),
+            tooltip: 'Buscar alojamientos',
           ),
-          const SizedBox(width: 24),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: List.generate(navItems.length, (index) {
-                  final selected = selectedNav == index;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(navItems[index]),
-                      selected: selected,
-                      onSelected: (_) => onNavTap(index),
-                    ),
-                  );
-                }),
+          GestureDetector(
+            onTap: onLogoTap,
+            child: Image.network(
+              'https://i.postimg.cc/Zn66zqnm/Logo-aloja-en-png-sin-fondo.png',
+              height: 40,
+              errorBuilder: (context, error, stackTrace) => const Text(
+                'ALOJA',
+                style: TextStyle(
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 4,
+                  color: kEmerald,
+                ),
               ),
             ),
           ),
@@ -1122,185 +1415,99 @@ class _AlojaAppBar extends StatelessWidget {
   }
 }
 
-// ── HERO SECTION (sin cambios) ─────────────────────────────────────────────
+// ── HERO SECTION con imagen del Salto Ángel ──────────────────────────────
 class _HeroSection extends StatelessWidget {
   const _HeroSection({
     required this.destinationController,
     required this.maxPriceController,
     required this.guestsController,
-    required this.onSearch,
+    required this.nameQueryController,
+    required this.onlyAvailable,
+    required this.onOnlyAvailableChanged,
   });
 
   final TextEditingController destinationController;
   final TextEditingController maxPriceController;
   final TextEditingController guestsController;
-  final VoidCallback onSearch;
+  final TextEditingController nameQueryController;
+  final bool onlyAvailable;
+  final ValueChanged<bool> onOnlyAvailableChanged;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(minHeight: 430),
-      padding: const EdgeInsets.fromLTRB(24, 40, 24, 28),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFEBF6F1), Color(0xFFFFF5DF)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+    return ClipRRect(
+      borderRadius: const BorderRadius.only(
+        bottomLeft: Radius.circular(28),
+        bottomRight: Radius.circular(28),
       ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1120),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final isWide = constraints.maxWidth > 780;
-              final intro = Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Reservas y alojamientos en Venezuela',
-                    style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                      color: kEmerald,
-                      fontWeight: FontWeight.w900,
-                      height: 1.05,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    'Busca por destino, compara precios, paga tu reserva y deja feedback despues de tu estadia.',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      color: kEmeraldMid,
-                      height: 1.45,
-                    ),
-                  ),
-                ],
-              );
-              final searchPanel = _SearchPanel(
-                destinationController: destinationController,
-                maxPriceController: maxPriceController,
-                guestsController: guestsController,
-                onSearch: onSearch,
-              );
-              if (!isWide) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [intro, const SizedBox(height: 24), searchPanel],
-                );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(flex: 5, child: intro),
-                  const SizedBox(width: 28),
-                  Expanded(flex: 4, child: searchPanel),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SearchPanel extends StatelessWidget {
-  const _SearchPanel({
-    required this.destinationController,
-    required this.maxPriceController,
-    required this.guestsController,
-    required this.onSearch,
-  });
-
-  final TextEditingController destinationController;
-  final TextEditingController maxPriceController;
-  final TextEditingController guestsController;
-  final VoidCallback onSearch;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      elevation: 0,
-      color: Theme.of(context).colorScheme.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+      child: SizedBox(
+        height: 380,
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            _SearchInput(
-              controller: destinationController,
-              label: 'Destino',
-              icon: Icons.location_on_outlined,
-              hint: 'Caracas, Merida, Margarita...',
+            // Imagen del Salto Angel, Venezuela
+            Image.network(
+              _imageProxy(
+                'https://commons.wikimedia.org/wiki/Special:FilePath/Angel_Falls_in_Venezuela.jpg',
+              ),
+              fit: BoxFit.cover,
+              alignment: Alignment.topCenter,
+              errorBuilder: (context, error, stackTrace) => Container(color: kEmerald),
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _SearchInput(
-                    controller: maxPriceController,
-                    label: 'Precio max.',
-                    icon: Icons.attach_money,
-                    hint: '80',
-                    keyboardType: TextInputType.number,
+            // Gradiente oscuro a la izquierda para legibilidad
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.75),
+                    Colors.black.withValues(alpha: 0.35),
+                    Colors.transparent,
+                  ],
+                  stops: const [0.0, 0.52, 1.0],
+                ),
+              ),
+            ),
+            // Texto izquierda
+            Padding(
+              padding: const EdgeInsets.fromLTRB(40, 0, 40, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 500),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Reservas y alojamientos\nen Venezuela',
+                        style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          height: 1.1,
+                          shadows: [
+                            const Shadow(blurRadius: 10, color: Colors.black54, offset: Offset(0, 2)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Busca por destino, compara precios, paga tu reserva y deja feedback después de tu estadía.',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          color: Colors.white.withValues(alpha: 0.88),
+                          height: 1.5,
+                          shadows: [const Shadow(blurRadius: 6, color: Colors.black45)],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _SearchInput(
-                    controller: guestsController,
-                    label: 'Huespedes',
-                    icon: Icons.group_outlined,
-                    hint: '2',
-                    keyboardType: TextInputType.number,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: onSearch,
-                icon: const Icon(Icons.search),
-                label: const Text('Buscar alojamientos'),
               ),
             ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _SearchInput extends StatelessWidget {
-  const _SearchInput({
-    required this.controller,
-    required this.label,
-    required this.icon,
-    required this.hint,
-    this.keyboardType,
-  });
-
-  final TextEditingController controller;
-  final String label;
-  final IconData icon;
-  final String hint;
-  final TextInputType? keyboardType;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextField(
-      controller: controller,
-      keyboardType: keyboardType,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        prefixIcon: Icon(icon),
-        border: const OutlineInputBorder(),
-      ),
-      onSubmitted: (_) => FocusScope.of(context).unfocus(),
     );
   }
 }
@@ -1352,6 +1559,33 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
+// Renderiza la imagen de un alojamiento, ya sea una URL de red normal o una
+// imagen subida desde la galeria (guardada como data URI en base64).
+Widget buildListingImage(String imageUrl) {
+  final errorPlaceholder = Container(
+    color: kEmeraldMid,
+    alignment: Alignment.center,
+    child: const Icon(Icons.image_not_supported, color: Colors.white),
+  );
+  if (imageUrl.startsWith('data:image')) {
+    try {
+      final base64Data = imageUrl.split(',').last;
+      return Image.memory(
+        base64Decode(base64Data),
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => errorPlaceholder,
+      );
+    } catch (_) {
+      return errorPlaceholder;
+    }
+  }
+  return Image.network(
+    imageUrl,
+    fit: BoxFit.cover,
+    errorBuilder: (context, error, stackTrace) => errorPlaceholder,
+  );
+}
+
 class _ListingCard extends StatelessWidget {
   const _ListingCard({
     required this.listing,
@@ -1384,18 +1618,7 @@ class _ListingCard extends StatelessWidget {
             children: [
               AspectRatio(
                 aspectRatio: 16 / 9,
-                child: Image.network(
-                  listing.imageUrl,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    color: kEmeraldMid,
-                    alignment: Alignment.center,
-                    child: const Icon(
-                      Icons.image_not_supported,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
+                child: buildListingImage(listing.imageUrl),
               ),
               Positioned(
                 left: 12,
@@ -1784,6 +2007,205 @@ class _DialogField extends StatelessWidget {
               }
               return null;
             },
+      ),
+    );
+  }
+}
+
+// ── PANTALLA DE BUSQUEDA DEDICADA ──────────────────────────────────────────
+// Se abre desde la lupa de la barra superior del Home. Tiene su propio
+// listado en tiempo real (independiente del snapshot que tenia el Home al
+// momento de navegar) para evitar que se quede desactualizada.
+class _SearchScreen extends StatefulWidget {
+  const _SearchScreen({
+    required this.listingService,
+    required this.initialListings,
+    required this.onReserve,
+  });
+
+  final ListingService? listingService;
+  final List<AlojaListing> initialListings;
+  final Future<void> Function(AlojaListing listing) onReserve;
+
+  @override
+  State<_SearchScreen> createState() => _SearchScreenState();
+}
+
+class _SearchScreenState extends State<_SearchScreen> {
+  final _destinationController = TextEditingController();
+  final _maxPriceController = TextEditingController();
+  final _guestsController = TextEditingController();
+  String _typeFilter = 'Todos';
+
+  late List<AlojaListing> _listings = widget.initialListings;
+  StreamSubscription<List<AlojaListing>>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    final service = widget.listingService;
+    if (service != null) {
+      _sub = service.watchListings().listen((listings) {
+        // Igual que en el Home: si Firestore emite una lista vacia de
+        // forma transitoria (por ejemplo justo al iniciar, mientras las
+        // escrituras de las publicaciones semilla aun no se confirman en
+        // el servidor), no se pisa la lista buena que ya se tenia.
+        if (!mounted || listings.isEmpty) return;
+        setState(() => _listings = listings);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _destinationController.dispose();
+    _maxPriceController.dispose();
+    _guestsController.dispose();
+    super.dispose();
+  }
+
+  List<AlojaListing> get _filtered {
+    final maxPrice = int.tryParse(_maxPriceController.text.trim());
+    final guests = int.tryParse(_guestsController.text.trim());
+    return _listings.where((l) {
+      final matchesSearch = l.matchesSearch(
+        destination: _destinationController.text,
+        maxPrice: maxPrice,
+        guests: guests,
+      );
+      final matchesType =
+          _typeFilter == 'Todos' || l.accommodationType == _typeFilter;
+      return matchesSearch && matchesType;
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _filtered;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Buscar alojamientos')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                TextField(
+                  controller: _destinationController,
+                  decoration: const InputDecoration(
+                    labelText: 'Destino',
+                    prefixIcon: Icon(Icons.search),
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _maxPriceController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Precio máx.',
+                          prefixIcon: Icon(Icons.attach_money),
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: _guestsController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Huéspedes',
+                          prefixIcon: Icon(Icons.group_outlined),
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children:
+                        ['Todos', 'Hotel', 'Posada', 'Cabaña', 'Apartamento']
+                            .map(
+                              (type) => Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(type),
+                                  selected: _typeFilter == type,
+                                  onSelected: (_) =>
+                                      setState(() => _typeFilter = type),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: filtered.isEmpty
+                ? const Center(child: Text('No se encontraron resultados'))
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final listing = filtered[index];
+                      return _SearchResultTile(
+                        listing: listing,
+                        onReserve: () => widget.onReserve(listing),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SearchResultTile extends StatelessWidget {
+  const _SearchResultTile({required this.listing, required this.onReserve});
+
+  final AlojaListing listing;
+  final VoidCallback onReserve;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: ListTile(
+        leading: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            width: 60,
+            height: 60,
+            child: buildListingImage(listing.imageUrl),
+          ),
+        ),
+        title: Text(
+          listing.title,
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        subtitle: Text(
+          '${listing.city} · ${listing.priceLabel} · ⭐ ${listing.rating.toStringAsFixed(1)}',
+        ),
+        trailing: FilledButton.icon(
+          onPressed: listing.hasAvailability ? onReserve : null,
+          icon: const Icon(Icons.credit_card, size: 16),
+          label: Text(listing.hasAvailability ? 'Reservar' : 'Agotado'),
+          style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+        ),
       ),
     );
   }
