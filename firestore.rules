@@ -1,0 +1,133 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Correos autorizados como Administrador. Deben coincidir con la lista
+    // `adminEmails` definida en lib/data/repositories/auth_repository.dart.
+    function isAdminEmailToken() {
+      return isSignedIn() &&
+        (request.auth.token.email == 'bzullo@correo.unimet.edu.ve' ||
+          request.auth.token.email == 'admin.aloja@gmail.com');
+    }
+
+    function isUnimetUser() {
+      return isSignedIn() &&
+        request.auth.token.email.matches('.*@correo\\.unimet\\.edu\\.ve$');
+    }
+
+    // Usuario autorizado a usar la app: correo institucional de Unimet,
+    // o un correo de administrador autorizado (puede ser de cualquier dominio,
+    // incluyendo Gmail).
+    function isAppUser() {
+      return isUnimetUser() || isAdminEmailToken();
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        (isAdminEmailToken() ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.profile.role == 'admin');
+    }
+
+    function isOperator() {
+      return isSignedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.profile.role == 'operator';
+    }
+
+    function isSafeSelfProfileUpdate() {
+      return request.resource.data.profile.get('role', 'traveler') ==
+          resource.data.profile.get('role', 'traveler') &&
+        request.resource.data.profile.get('operatorPin', '') ==
+          resource.data.profile.get('operatorPin', '') &&
+        // La cedula, el correo y la fecha de nacimiento no pueden cambiar
+        // mediante una autoactualizacion del propio usuario.
+        request.resource.data.profile.get('cedula', '') ==
+          resource.data.profile.get('cedula', '') &&
+        request.resource.data.profile.get('email', '') ==
+          resource.data.profile.get('email', '') &&
+        request.resource.data.profile.get('birthday', '') ==
+          resource.data.profile.get('birthday', '') &&
+        (
+          request.resource.data.profile.get('operatorRequestStatus', '') ==
+            resource.data.profile.get('operatorRequestStatus', '') ||
+          request.resource.data.profile.get('operatorRequestStatus', '') == 'pending'
+        ) &&
+        (
+          request.resource.data.profile.get('hasUnreadOperatorPin', false) ==
+            resource.data.profile.get('hasUnreadOperatorPin', false) ||
+          (
+            resource.data.profile.get('hasUnreadOperatorPin', false) == true &&
+            request.resource.data.profile.get('hasUnreadOperatorPin', false) == false
+          )
+        );
+    }
+
+    match /users/{userId} {
+      allow read: if isAppUser();
+      allow create: if isAppUser() && request.auth.uid == userId &&
+        (
+          request.resource.data.profile.role == 'traveler' ||
+          (
+            isAdminEmailToken() &&
+            request.resource.data.profile.role == 'admin'
+          )
+        );
+      allow update: if isAppUser() &&
+        (isAdmin() || (request.auth.uid == userId && isSafeSelfProfileUpdate()));
+      allow delete: if isAdmin();
+    }
+
+    match /listings/{listingId} {
+      // La lectura es publica: la app permite navegar y ver alojamientos
+      // sin haber iniciado sesion (modo "invitado").
+      allow read: if true;
+      allow create: if isAppUser() && (isOperator() || isAdmin());
+      allow update, delete: if isAppUser() &&
+        (isAdmin() || resource.data.ownerId == request.auth.uid);
+    }
+
+    match /operator_requests/{requestId} {
+      allow read: if isAppUser();
+      allow create: if isAppUser() &&
+        request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // Reservas: el viajero puede crear y ver las suyas; el operador puede
+    // ver y actualizar las reservas de sus publicaciones; el admin puede todo.
+    match /reservations/{reservationId} {
+      allow create: if isAppUser() &&
+        request.resource.data.travelerId == request.auth.uid;
+      allow read: if isAppUser() && (
+        isAdmin() ||
+        resource.data.travelerId == request.auth.uid ||
+        resource.data.operatorId == request.auth.uid
+      );
+      allow update: if isAppUser() && (
+        isAdmin() ||
+        resource.data.operatorId == request.auth.uid ||
+        (resource.data.travelerId == request.auth.uid &&
+          request.resource.data.status == 'cancelled')
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Tickets de soporte / servicio al cliente. Cada usuario solo puede leer
+    // y crear los suyos; solo el administrador puede leer todos y marcarlos
+    // como resueltos.
+    match /support_tickets/{ticketId} {
+      allow read: if isAppUser() &&
+        (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isAppUser() &&
+        request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /system_config/{docId} {
+      allow read: if isAppUser();
+      allow write: if isAdmin();
+    }
+  }
+}
